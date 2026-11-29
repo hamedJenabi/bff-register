@@ -15,7 +15,7 @@ import { unstable_useFormState as useFormState } from "reakit/Form";
 export default function Home({ tickets }) {
   const isMobile = useMedia({ maxWidth: "768px" });
   const router = useRouter();
-  const { session_id } = router.query;
+  const registerAgainPath = router.query.intern === "true" ? "/?intern=true" : "/";
 
   const [loading, setLoading] = useState(true);
 
@@ -37,7 +37,7 @@ export default function Home({ tickets }) {
               Your registration is not completed. If you want to register again,
               please click the button below.
             </p>
-            <Link href="/" className={styles.button}>Register Again</Link>
+            <Link href={registerAgainPath} className={styles.button}>Register Again</Link>
           </div>
         </div>
       </main>

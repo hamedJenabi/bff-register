@@ -2,7 +2,6 @@ import FooterCredit from "../components/FooterCredit/FooterCredit";
 import Head from "next/head";
 import { CountdownCircleTimer } from "react-countdown-circle-timer";
 import Router from "next/router";
-import { useRouter } from "next/router";
 import React, { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import SoldOut from "../components/SoldOut/SoldOut";
@@ -23,11 +22,12 @@ import { unstable_useFormState as useFormState } from "reakit/Form";
 const REGISTRATION_DRAFT_STORAGE_KEY = "bff_registration_draft";
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-export default function Home({ tickets, users, registrationTimeLeft }) {
+export default function Home({ tickets, users, registrationTimeLeft, intern }) {
   const [registrationClosed, setRegistrationClosed] = useState(false);
+  const showSoldOut = !intern && (registrationTimeLeft === 0 || registrationClosed);
 
   useEffect(() => {
-    if (registrationTimeLeft === 0 || registrationClosed) return;
+    if (intern || showSoldOut) return;
 
     // Calibrate the deadline using the remaining time sent by the server.
     const deadline = Date.now() + registrationTimeLeft;
@@ -47,26 +47,26 @@ export default function Home({ tickets, users, registrationTimeLeft }) {
       window.clearTimeout(timeout);
       window.removeEventListener("focus", scheduleClosure);
     };
-  }, [registrationTimeLeft, registrationClosed]);
+  }, [intern, registrationTimeLeft, showSoldOut]);
 
-  if (registrationTimeLeft === 0 || registrationClosed) {
+  if (showSoldOut) {
     return <SoldOut registrationClosed />;
   }
   return (
     <TicketRegistration
       tickets={tickets}
       users={users}
+      intern={intern}
       onRegistrationClosed={() => setRegistrationClosed(true)}
     />
   );
 }
 
-function TicketRegistration({ tickets, users, onRegistrationClosed }) {
+function TicketRegistration({ tickets, users, intern, onRegistrationClosed }) {
   const [isClicked, setIsClicked] = useState(false);
   const [loading, setLoading] = useState(false);
   const isPartypassSoldout =
     users.filter((user) => user.ticket === "partyPass").length >= 92;
-  const router = useRouter();
 
   const form = useFormState({
     values: {
@@ -188,7 +188,7 @@ function TicketRegistration({ tickets, users, onRegistrationClosed }) {
   });
   const handleCheckout = async (price, req, voucher) => {
     setLoading(true);
-    const res = await fetch("/api/checkout", {
+    const res = await fetch(intern ? "/api/checkout?intern=true" : "/api/checkout", {
       method: "POST",
       // add price
       headers: {
@@ -288,7 +288,7 @@ function TicketRegistration({ tickets, users, onRegistrationClosed }) {
           tickets={tickets}
           users={users}
           isClicked={isClicked}
-          intern={router?.query?.intern === "true"}
+          intern={intern}
         />
       </main>
 
@@ -299,8 +299,9 @@ function TicketRegistration({ tickets, users, onRegistrationClosed }) {
   );
 }
 
-export async function getServerSideProps() {
-  if (ticketRegistrationTimeLeft() === 0) {
+export async function getServerSideProps({ query }) {
+  const intern = query.intern === "true";
+  if (!intern && ticketRegistrationTimeLeft() === 0) {
     return { props: { registrationTimeLeft: 0 } };
   }
 
@@ -309,7 +310,7 @@ export async function getServerSideProps() {
   const tickets = await getTickets();
   const users = await getAllUsers();
   const registrationTimeLeft = ticketRegistrationTimeLeft();
-  if (registrationTimeLeft === 0) {
+  if (!intern && registrationTimeLeft === 0) {
     return { props: { registrationTimeLeft } };
   }
 
@@ -318,6 +319,7 @@ export async function getServerSideProps() {
       tickets,
       users,
       registrationTimeLeft,
+      intern,
     },
   };
 }

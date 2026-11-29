@@ -8,7 +8,8 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method Not Allowed" });
   }
-  if (isTicketRegistrationClosed()) {
+  const intern = req.query?.intern === "true";
+  if (!intern && isTicketRegistrationClosed()) {
     return res.status(409).json({ error: "Festival ticket registration is closed." });
   }
   const price = req.body.price;
@@ -53,7 +54,7 @@ export default async function handler(req, res) {
       ],
       mode: "payment",
       success_url: `${req.headers.origin}/accept?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${req.headers.origin}/cancel`,
+      cancel_url: `${req.headers.origin}/cancel${intern ? "?intern=true" : ""}`,
     });
 
     res.status(200).json({ url: session.url });
