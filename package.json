@@ -1,13 +1,19 @@
 {
   "name": "vsb-register",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start -p ${PORT:-\"3000\"}",
     "lint": "next lint",
     "migrate": "dotenv ley",
-    "heroku-postbuild": "yarn migrate up && yarn build"
+    "heroku-postbuild": "yarn migrate up && yarn build",
+    "test": "node -r ./tests/register.cjs --test tests/*.test.cjs",
+    "test:integration": "node tests/run-integration.cjs",
+    "preview:test": "node tests/preview.cjs"
   },
   "dependencies": {
     "@emotion/react": "^11.10.6",
@@ -18,6 +24,7 @@
     "dotenv": "^16.0.3",
     "dotenv-cli": "^7.2.1",
     "google-spreadsheet": "^3.3.0",
+    "jsqr": "1.4.0",
     "ley": "^0.8.1",
     "next": "^13.3.1",
     "postgres": "^3.3.4",
@@ -25,12 +32,12 @@
     "prop-types": "^15.8.1",
     "react": "^18.2.0",
     "react-countdown-circle-timer": "^3.2.1",
-    "react-csv": "^2.2.2",
     "react-dom": "^18.2.0",
     "reakit": "^1.3.11",
     "sass": "^1.62.0",
     "stripe": "^17.7.0",
     "use-media": "^1.4.0",
+    "web-push": "^3.6.7",
     "yarn-upgrade-all": "^0.7.2"
   },
   "devDependencies": {

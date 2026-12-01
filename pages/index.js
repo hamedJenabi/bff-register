@@ -1,15 +1,16 @@
+import FooterCredit from "../components/FooterCredit/FooterCredit";
 import Head from "next/head";
 import { CountdownCircleTimer } from "react-countdown-circle-timer";
 import Router from "next/router";
-import { useRouter } from "next/router";
 import React, { useState, useEffect } from "react";
 import dynamic from "next/dynamic";
+import SoldOut from "../components/SoldOut/SoldOut";
+import { ticketRegistrationTimeLeft } from "../lib/ticket-registration";
 import { emailRegex } from "../utils/validate";
 import styles from "../styles/Home.module.scss";
-import Header from "../components/Header/Header.js";
 const RegistrationForm = dynamic(
   () => import("../components/Form/RegistrationForm.js"),
-  { ssr: false }
+  { ssr: false },
 );
 import {
   getPrice,
@@ -18,12 +19,54 @@ import {
 } from "../utils/functions";
 import { unstable_useFormState as useFormState } from "reakit/Form";
 
-export default function Home({ tickets, users }) {
+const REGISTRATION_DRAFT_STORAGE_KEY = "bff_registration_draft";
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+export default function Home({ tickets, users, registrationTimeLeft, intern }) {
+  const [registrationClosed, setRegistrationClosed] = useState(false);
+  const showSoldOut = !intern && (registrationTimeLeft === 0 || registrationClosed);
+
+  useEffect(() => {
+    if (intern || showSoldOut) return;
+
+    // Calibrate the deadline using the remaining time sent by the server.
+    const deadline = Date.now() + registrationTimeLeft;
+    let timeout;
+    const scheduleClosure = () => {
+      window.clearTimeout(timeout);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        setRegistrationClosed(true);
+      } else {
+        timeout = window.setTimeout(scheduleClosure, Math.min(remaining, MAX_TIMEOUT_MS));
+      }
+    };
+    scheduleClosure();
+    window.addEventListener("focus", scheduleClosure);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener("focus", scheduleClosure);
+    };
+  }, [intern, registrationTimeLeft, showSoldOut]);
+
+  if (showSoldOut) {
+    return <SoldOut registrationClosed />;
+  }
+  return (
+    <TicketRegistration
+      tickets={tickets}
+      users={users}
+      intern={intern}
+      onRegistrationClosed={() => setRegistrationClosed(true)}
+    />
+  );
+}
+
+function TicketRegistration({ tickets, users, intern, onRegistrationClosed }) {
   const [isClicked, setIsClicked] = useState(false);
   const [loading, setLoading] = useState(false);
   const isPartypassSoldout =
     users.filter((user) => user.ticket === "partyPass").length >= 92;
-  const router = useRouter();
 
   const form = useFormState({
     values: {
@@ -42,6 +85,7 @@ export default function Home({ tickets, users }) {
       newcomers_mixnmatch_role: "",
       strictly_role: "",
       tshirtInfo: "",
+      shirtinfo: "",
       tshirt: "",
       competitions: "",
       donation: "",
@@ -144,7 +188,7 @@ export default function Home({ tickets, users }) {
   });
   const handleCheckout = async (price, req, voucher) => {
     setLoading(true);
-    const res = await fetch("/api/checkout", {
+    const res = await fetch(intern ? "/api/checkout?intern=true" : "/api/checkout", {
       method: "POST",
       // add price
       headers: {
@@ -156,12 +200,19 @@ export default function Home({ tickets, users }) {
         voucher: voucher || "",
       }),
     });
+    if (res.status === 409) {
+      onRegistrationClosed();
+      return;
+    }
     if (res.status === 302) {
       Router.push("/alreadyRegistered");
       return;
     }
     const data = await res.json();
     if (data.url) {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(REGISTRATION_DRAFT_STORAGE_KEY);
+      }
       window.location.href = data.url; // Redirect to Stripe
     }
     setLoading(false);
@@ -223,77 +274,52 @@ export default function Home({ tickets, users }) {
   return (
     <div className={styles.container}>
       <Head>
-        <title>Blues Fever 2025</title>
-        <meta name="description" content="BLUES FEVER 2025 Registration" />
+        <title>BLUES FEVER 2026</title>
+        <meta name="description" content="BLUES FEVER 2026 Registration" />
         <meta
           property="og:image"
-          content="https://www.bluesfever.eu/wp-content/uploads/2024/12/bff_title_25.png"
+          content="https://www.bluesfever.eu/wp-content/uploads/2026/07/738523801_1632815165514895_8438899108768937555_n.png"
         />
 
-        <link rel="icon" href="/icon.png" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@300&display=swap"
-          rel="stylesheet"
-        ></link>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Amatic+SC&display=swap"
-          rel="stylesheet"
-        />
       </Head>
-      <Header
-        title="BLUES FEVER 2025"
-        menuItems={[
-          {
-            title: "Home",
-            link: "https://bluesfever.eu/",
-          },
-        ]}
-      />
       <main className={styles.main}>
-        {router?.query?.intern === "true" ||
-        (isAfterTargetDate("2025-10-31T18:00:00+01:00") && !isPartypassSoldout) ? (
-          <RegistrationForm
-            form={form}
-            tickets={tickets}
-            users={users}
-            isClicked={isClicked}
-            intern={router?.query?.intern === "true"}
-          />
-        ) : (
-          <>
-            <h3>we are fully booked :) </h3>
-            <br />
-            {/* <UrgeWithPleasureComponent /> */}
-          </>
-        )}
+        <RegistrationForm
+          form={form}
+          tickets={tickets}
+          users={users}
+          isClicked={isClicked}
+          intern={intern}
+        />
       </main>
 
       <footer className={styles.footer}>
-        <a
-          style={{ width: "auto" }}
-          href="https://hamedjenabi.me"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Made with love by Hamed
-        </a>
+        <FooterCredit />
       </footer>
     </div>
   );
 }
 
-export async function getServerSideProps() {
+export async function getServerSideProps({ query }) {
+  const intern = query.intern === "true";
+  if (!intern && ticketRegistrationTimeLeft() === 0) {
+    return { props: { registrationTimeLeft: 0 } };
+  }
+
   const { getTickets, getAllUsers } = await import("../db/db");
 
   const tickets = await getTickets();
   const users = await getAllUsers();
+  const registrationTimeLeft = ticketRegistrationTimeLeft();
+  if (!intern && registrationTimeLeft === 0) {
+    return { props: { registrationTimeLeft } };
+  }
 
   return {
     props: {
-      tickets: tickets,
-      users: users,
+      tickets,
+      users,
+      registrationTimeLeft,
+      intern,
     },
   };
 }
