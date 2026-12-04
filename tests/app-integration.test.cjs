@@ -13,6 +13,7 @@ const { createArrivalStore } = require("../lib/app/arrival-store");
 const { hashAdminPassword } = require("../lib/app/admin-security");
 const { createAppInvitationHandler } = require("../lib/app/invitations");
 const { createFinalEmailHandler, createFinalEmailStore } = require("../lib/app/final-email");
+const { resolveParticipant } = require("../lib/reg2026/access");
 const { serializeThemeClass } = require("../lib/reg2026/serialization");
 const {
   credentialToken,
@@ -64,7 +65,9 @@ test(
       "APP_ADMIN_PASSWORD_HASH",
       "ADMIN_SESSION_SECRET",
       "ADMIN_USER",
-      "FINAL_EMAIL_ENABLED",
+      "SENDGRID_API_KEY",
+      "REG2026_ORIGIN",
+      "REG2026_SIGNING_SECRET",
     ];
     const previous = Object.fromEntries(
       keys.map((key) => [key, process.env[key]]),
@@ -78,7 +81,9 @@ test(
       APP_FESTIVAL_START_DATE: "2026-12-11",
       ADMIN_SESSION_SECRET: "test-organizer-secret",
       ADMIN_USER: "test-organizer",
-      FINAL_EMAIL_ENABLED: "false",
+      SENDGRID_API_KEY: "",
+      REG2026_ORIGIN: "https://register.example.com",
+      REG2026_SIGNING_SECRET: "isolated-registration-signing-secret",
     });
     try {
       for (const migration of [
@@ -565,18 +570,22 @@ test(
 
       await t.test(
         "final email targets confirmed registrations and safely resumes interrupted sends",
-        async () => {
+        async (t) => {
+          t.after(() => { process.env.SENDGRID_API_KEY = ""; });
           const legacyClasses = serializeThemeClass([{ sessionId: "unknown-old-session" }, { sessionId: "sat-1130-superar-1" }]);
-          await sql`UPDATE registrations_26 SET email = ${alice.email}, theme_class = ${legacyClasses} WHERE id = ${bob.id}`;
+          await sql`UPDATE registrations_26
+            SET email = ${alice.email}, theme_class = ${legacyClasses}, tshirt = 'Curvy M (W)' WHERE id = ${bob.id}`;
           const messages = [];
           const dependencies = {
             store: createFinalEmailStore(sql),
             issueAccess: store.issueAccess,
             getClassSchedule: store.classSchedule,
             getLevelLabel: async () => "Test level",
+            findParticipants: registration.findParticipants,
             send: async (message) => messages.push(message),
           };
           const mail = createFinalEmailHandler({ ...dependencies, preview: true });
+          const liveMail = createFinalEmailHandler(dependencies);
           const request = async ({ method = "POST", headers = organizerHeaders, body, handler = mail } = {}) => {
             const result = response();
             await handler({ method, headers, body }, result);
@@ -586,20 +595,33 @@ test(
 
           assert.equal((await request({ method: "GET", headers: {} })).code, 401);
           assert.equal((await request({ body: { id: alice.id }, headers: { ...organizerHeaders, origin: "https://other.example.com" } })).code, 403);
-          assert.equal((await request({ method: "GET", handler: createFinalEmailHandler(dependencies) })).code, 503);
+          const unconfigured = await request({ method: "GET", handler: liveMail });
+          assert.equal(unconfigured.code, 503);
+          assert.match(unconfigured.body.error, /Configure SendGrid/);
           const audience = await request({ method: "GET" });
           assert.deepEqual(audience.body.recipients.map(({ firstname }) => firstname), ["Alice", "Bob", "Party", "Pending"]);
           assert.equal((await sendTo(waiting.id)).code, 409);
           assert.equal(messages.length, 0);
 
+          process.env.SENDGRID_API_KEY = "SG.fictional-final-email-test";
+          const liveAudience = await request({ method: "GET", handler: liveMail });
+          assert.equal(liveAudience.code, 200);
+          assert.deepEqual(liveAudience.body, audience.body);
+
           for (const person of [alice, bob]) {
-            assert.equal((await sendTo(person.id)).body.status, "sent");
+            assert.equal((await sendTo(person.id, liveMail)).body.status, "sent");
             const message = messages.at(-1);
-            const link = new URL(message.dynamic_template_data.appAccessUrl);
+            const data = message.dynamic_template_data;
+            const link = new URL(data.appAccessUrl);
             assert.equal(message.to, alice.email);
             assert.equal(message.template_id, "d-faecb94e7a544674883c69bc2421b9ec");
-            assert.equal(message.dynamic_template_data.firstname, person.firstname);
-            assert.equal(message.dynamic_template_data.competitions, person.id === bob.id ? "Solo Battle,Strictly" : "Solo Battle");
+            assert.equal(data.firstname, person.firstname);
+            assert.equal(data.level, "Test level");
+            assert.equal(data.competitions, person.id === bob.id ? "Solo Battle, Strictly" : "Solo Battle");
+            assert.equal(data.strictly_role, person.id === bob.id ? "follow" : "");
+            assert.equal(data.lunch, "Saturday");
+            assert.equal(data.tshirt, person.id === bob.id ? "Curvy M (W)" : "");
+            assert.equal(data.regi2026link, "");
             assert.deepEqual(message.tracking_settings.click_tracking, { enable: false, enable_text: false });
             assert.equal(link.origin, process.env.APP_ORIGIN);
             assert.equal(link.pathname, "/claim");
@@ -638,6 +660,7 @@ test(
           assert.equal(messages.length, 3);
           assert.equal(messages.at(-1).dynamic_template_data.ticket, "Party Pass");
           assert.deepEqual(messages.at(-1).dynamic_template_data.classes, []);
+          assert.equal(messages.at(-1).dynamic_template_data.regi2026link, "");
 
           const interrupted = await createPerson("Interrupted");
           const unknown = createFinalEmailHandler({ ...dependencies, preview: true, send: async () => {
@@ -653,6 +676,41 @@ test(
           await sql`UPDATE registrations_26 SET status = 'canceled' WHERE id = ${canceled.id}`;
           assert.equal((await sendTo(canceled.id)).code, 409);
           assert.equal(messages.length, 3);
+
+          const partyWithNoEntries = await createPerson("Party without entries", "partyPass");
+          await sql`UPDATE registrations_26 SET competitions = ' , ', competition = 'yes', lunch = 'No', tshirt = 'No T-shirt'
+            WHERE id = ${partyWithNoEntries.id}`;
+          const parentWithNoClasses = await createPerson("Parent without classes", "parentPass");
+          const fullPassWithPendingClasses = audience.body.recipients.find(({ firstname }) => firstname === "Pending");
+          for (const [person, label, entries] of [
+            [partyWithNoEntries, "Register for competitions", ""],
+            [parentWithNoClasses, "Book your classes", "Solo Battle"],
+            [fullPassWithPendingClasses, "Book your classes", "Solo Battle"],
+          ]) {
+            assert.equal((await sendTo(person.id)).body.status, "sent");
+            const data = messages.at(-1).dynamic_template_data;
+            assert.deepEqual(data.classes, []);
+            assert.equal(data.competitions, entries);
+            assert.equal(data.registrationLinkLabel, label);
+            assert.ok(data.appAccessUrl);
+            const link = new URL(data.regi2026link);
+            assert.equal(link.origin, process.env.REG2026_ORIGIN);
+            assert.equal(link.pathname, "/reg2026");
+            assert.equal((await resolveParticipant(Object.fromEntries(link.searchParams), registration)).id, person.id);
+          }
+          const partyData = messages.at(-3).dynamic_template_data;
+          assert.equal(partyData.lunch, "");
+          assert.equal(partyData.tshirt, "");
+
+          const duplicate = await createPerson("Duplicate registration identity");
+          const other = await createPerson(duplicate.firstname);
+          const messageCount = messages.length;
+          const ambiguous = await sendTo(duplicate.id);
+          assert.equal(ambiguous.code, 409);
+          assert.match(ambiguous.body.error, /shares a registration-link identity/);
+          assert.equal(messages.length, messageCount);
+          await sql`UPDATE registrations_26 SET status = 'canceled' WHERE id = ${other.id}`;
+          assert.equal((await sendTo(duplicate.id)).body.status, "sent");
         },
       );
 
