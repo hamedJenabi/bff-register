@@ -130,29 +130,13 @@ CLASSES
 {{/each}}{{else}}No classes booked.
 
 {{/if}}COMPETITIONS
-{{#if competitions}}
-Competition divisions: {{{competitions}}}
-{{#if open_mixnmatch_role}}
-Open Mix & Match role: {{{open_mixnmatch_role}}}
-{{/if}}
-{{#if newcomers_mixnmatch_role}}
-Newcomers Mix & Match role: {{{newcomers_mixnmatch_role}}}
-{{/if}}
-{{#if strictly_role}}
-Strictly role: {{{strictly_role}}}
-{{/if}}
-{{else}}
-No competitions booked.
-{{/if}}
+{{#if competitions}}Divisions: {{{competitions}}}{{#if open_mixnmatch_role}}
+  Open Mix & Match: {{{open_mixnmatch_role}}}{{/if}}{{#if newcomers_mixnmatch_role}}
+  Newcomers Mix & Match: {{{newcomers_mixnmatch_role}}}{{/if}}{{#if strictly_role}}
+  Strictly: {{{strictly_role}}}{{/if}}{{else}}No competitions booked.{{/if}}{{#if lunch}}
+Lunch: {{{lunch}}}{{/if}}{{#if tshirt}}
+T-shirt: {{{tshirt}}}{{/if}}
 
-{{#if lunch}}
-Lunch: {{{lunch}}}
-
-{{/if}}
-{{#if tshirt}}
-T-shirt: {{{tshirt}}}
-
-{{/if}}
 If you have questions about your booking or need help opening the app, write to us at registration@bluesfever.eu.
 
 See you on the dance floor in Vienna!
@@ -165,6 +149,6 @@ Your BFFs
 
 Deploy the backend and activate this version of the final email template. Verify the attendee access and final email migrations and the app link origin, signing secret, and expiry. The signed registration links use `REG2026_ORIGIN` and `REG2026_SIGNING_SECRET`. Live sending requires a configured SendGrid API key.
 
-Use **Send final email to selected confirmed participants** for a rehearsal with an organizer-controlled registration. Check that the app link opens the correct booking and keeps its `#token=…` fragment. If the registration link is present, check that it opens the same person’s `/reg2026` registration. The backend disables SendGrid click tracking for both links.
+Select the checkbox for an organizer-controlled registration and use **Send final email to selected confirmed participants** next to the bulk send button. Check that the app link opens the correct booking and keeps its `#token=…` fragment. If the registration link is present, check that it opens the same person’s `/reg2026` registration. The backend disables SendGrid click tracking for both links.
 
-Use **Send Email to All confirmed** for the bulk send. Registrations already accepted by SendGrid are skipped. If the dashboard reports a shared registration-link identity, correct the duplicate and retry that registration. Review uncertain attempts in SendGrid activity before resuming.
+Use **Send Email to All confirmed** for the bulk send. Each new send includes attendees in the chosen audience who previously received the final email. If the dashboard reports a shared registration-link identity, correct the duplicate and retry that registration. Review uncertain attempts in SendGrid activity before trying again.

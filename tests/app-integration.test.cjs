@@ -569,7 +569,7 @@ test(
       );
 
       await t.test(
-        "final email targets confirmed registrations and safely resumes interrupted sends",
+        "final email can be resent to confirmed registrations and holds in-flight or uncertain sends",
         async (t) => {
           t.after(() => { process.env.SENDGRID_API_KEY = ""; });
           const legacyClasses = serializeThemeClass([{ sessionId: "unknown-old-session" }, { sessionId: "sat-1130-superar-1" }]);
@@ -647,17 +647,34 @@ test(
           assert.equal(legacyEmailClasses[1].title, "Class details unavailable");
           assert.equal(legacyEmailClasses[1].day, null);
           assert.notEqual(messages[0].dynamic_template_data.appAccessUrl, messages[1].dynamic_template_data.appAccessUrl);
-          assert.equal((await sendTo(alice.id)).body.status, "already_sent");
-          assert.equal(messages.length, 2);
+          assert.equal((await sendTo(alice.id, liveMail)).body.status, "sent");
+          assert.equal(messages.length, 3);
+          assert.equal(messages.at(-1).dynamic_template_data.appAccessUrl, messages[0].dynamic_template_data.appAccessUrl);
 
           const rejected = createFinalEmailHandler({ ...dependencies, preview: true, send: async () => {
             throw Object.assign(new Error("rejected"), { code: 400, response: {} });
           } });
           assert.equal((await sendTo(party.id, rejected)).code, 502);
-          const retried = await Promise.all([sendTo(party.id), sendTo(party.id)]);
-          assert.equal(retried.filter((result) => result.body.status === "sent").length, 1);
-          assert.ok(retried.every((result) => ["sent", "already_sent", "sending"].includes(result.body.status)));
-          assert.equal(messages.length, 3);
+          const providerStarted = Promise.withResolvers();
+          const providerCanFinish = Promise.withResolvers();
+          const slowMail = createFinalEmailHandler({ ...dependencies, preview: true, send: async (message) => {
+            providerStarted.resolve();
+            await providerCanFinish.promise;
+            await dependencies.send(message);
+          } });
+          const firstRetry = sendTo(party.id, slowMail);
+          try {
+            const enteredProvider = await Promise.race([
+              providerStarted.promise.then(() => true),
+              firstRetry.then(() => false),
+            ]);
+            assert.ok(enteredProvider);
+            assert.equal((await sendTo(party.id)).body.status, "sending");
+          } finally {
+            providerCanFinish.resolve();
+            assert.equal((await firstRetry).body.status, "sent");
+          }
+          assert.equal(messages.length, 4);
           assert.equal(messages.at(-1).dynamic_template_data.ticket, "Party Pass");
           assert.deepEqual(messages.at(-1).dynamic_template_data.classes, []);
           assert.equal(messages.at(-1).dynamic_template_data.regi2026link, "");
@@ -675,7 +692,7 @@ test(
           const canceled = await createPerson("Canceled after preview");
           await sql`UPDATE registrations_26 SET status = 'canceled' WHERE id = ${canceled.id}`;
           assert.equal((await sendTo(canceled.id)).code, 409);
-          assert.equal(messages.length, 3);
+          assert.equal(messages.length, 4);
 
           const partyWithNoEntries = await createPerson("Party without entries", "partyPass");
           await sql`UPDATE registrations_26 SET competitions = ' , ', competition = 'yes', lunch = 'No', tshirt = 'No T-shirt'

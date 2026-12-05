@@ -156,12 +156,16 @@ export default function Dashboard({ users, tickets, previewMode, scannerPath }) 
         setFinalEmailProgress({ message: "There are no confirmed registrations in this audience." });
         return;
       }
+      const describeRecipient = ({ firstname, lastname, email }) => `${firstname} ${lastname} (${email})`;
       const target = participants.length === 1
-        ? `${participants[0].firstname} ${participants[0].lastname} (${participants[0].email})`
+        ? describeRecipient(participants[0])
         : `${participants.length} ${selected ? "selected " : ""}confirmed registrations`;
-      if (!confirm(`${previewMode ? "Simulate sending" : "Send"} the final email to ${target}? Previously accepted emails will be skipped.`)) return;
+      const recipientList = selected && participants.length > 1
+        ? `\n\n${participants.map(describeRecipient).join("\n")}`
+        : "";
+      if (!confirm(`${previewMode ? "Simulate sending" : "Send"} the final email to ${target}?${recipientList}\n\nThis includes attendees who previously received the final email.`)) return;
 
-      const counts = { sent: 0, already_sent: 0, skipped: 0, failed: 0, uncertain: 0, sending: 0 };
+      const counts = { sent: 0, skipped: 0, failed: 0, uncertain: 0, sending: 0 };
       const issues = [];
       let next = 0;
       let stopped = "";
@@ -194,7 +198,7 @@ export default function Dashboard({ users, tickets, previewMode, scannerPath }) 
             }
           } catch {
             counts.uncertain++;
-            issues.push(`${label}. Connection lost while checking delivery. Resume to see the recorded status.`);
+            issues.push(`${label}. Connection lost while checking delivery. Review SendGrid activity before trying again.`);
           }
           report();
         }
@@ -867,9 +871,6 @@ export default function Dashboard({ users, tickets, previewMode, scannerPath }) 
             </div>
           )}
 
-          <button className={styles.statusButton} disabled={sendingFinalEmails || !form.values.users.length} onClick={() => handleFinalEmails(form.values.users)}>
-            Send final email to selected confirmed participants
-          </button>
           {showRegistrations && (
             <div className={styles.tableScroll} role="region" aria-label="Registrations table" tabIndex={0}>
               <table className={styles.table}>
@@ -892,6 +893,14 @@ export default function Dashboard({ users, tickets, previewMode, scannerPath }) 
             <button className={styles.statusButton} disabled={sendingFinalEmails} onClick={() => handleFinalEmails()}>
               {sendingFinalEmails ? "Preparing or sending final emails…" : "Send Email to All confirmed"}
             </button>
+            <button
+              type="button"
+              className={styles.statusButton}
+              disabled={sendingFinalEmails || !form.values.users.length}
+              onClick={() => handleFinalEmails(form.values.users)}
+            >
+              Send final email to selected confirmed participants
+            </button>
             <button className={styles.statusButton} onClick={handleSendScheduleInvitations} disabled={sendingScheduleInvitations || sendingScheduleInvitationId !== null}>
               {sendingScheduleInvitations ? "Sending schedule invitations…" : "Send schedule invitations to confirmed Full and Parent Pass holders"}
             </button>
@@ -900,7 +909,7 @@ export default function Dashboard({ users, tickets, previewMode, scannerPath }) 
             <p className={styles.invitationProgress} role={finalEmailProgress.stopped ? "alert" : "status"}>
               {finalEmailProgress.message ||
                 `Final emails for ${finalEmailProgress.total} confirmed registrations. ` +
-                `${finalEmailProgress.sent} ${previewMode ? "simulated" : "accepted by SendGrid"}, ${finalEmailProgress.already_sent} already sent, ` +
+                `${finalEmailProgress.sent} ${previewMode ? "simulated" : "accepted by SendGrid"}, ` +
                 `${finalEmailProgress.skipped} skipped, ${finalEmailProgress.failed} failed, ` +
                 `${finalEmailProgress.sending} being sent in another request, ${finalEmailProgress.uncertain} require review.`}
             </p>
